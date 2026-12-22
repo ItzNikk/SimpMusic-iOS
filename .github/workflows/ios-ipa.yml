@@ -38,7 +38,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
@@ -54,7 +54,9 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcode_app=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          echo "Using $xcode_app"
+          sudo xcode-select -s "$xcode_app"
           xcodebuild -version
 
       - name: Read versions
