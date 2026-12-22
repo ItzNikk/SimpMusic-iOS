@@ -303,9 +303,9 @@ actual fun LiquidGlassAppBottomNavigationBar(
             selectTab(targetOrdinal)
         }
         val currentOpenNowPlaying by rememberUpdatedState(onOpenNowPlaying)
-        val currentTogglePlayPause by rememberUpdatedState { viewModel.onUIEvent(UIEvent.PlayPause) }
-        val currentNextTrack by rememberUpdatedState { viewModel.onUIEvent(UIEvent.Next) }
-        val currentPreviousTrack by rememberUpdatedState { viewModel.onUIEvent(UIEvent.Previous) }
+        val currentTogglePlayPause by rememberUpdatedState<() -> Unit> { viewModel.onUIEvent(UIEvent.PlayPause) }
+        val currentNextTrack by rememberUpdatedState<() -> Unit> { viewModel.onUIEvent(UIEvent.Next) }
+        val currentPreviousTrack by rememberUpdatedState<() -> Unit> { viewModel.onUIEvent(UIEvent.Previous) }
         val currentExpandBar by rememberUpdatedState { isExpanded = true }
         val currentStopPlayer by rememberUpdatedState {
             viewModel.stopPlayer()

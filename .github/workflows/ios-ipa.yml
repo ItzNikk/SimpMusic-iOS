@@ -39,7 +39,7 @@ jobs:
   build-ipa:
     name: Build unsigned IPA
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -99,13 +99,17 @@ jobs:
           echo "DISCORD_CLIENT_ID=$DISCORD_CLIENT_ID" >> ./local.properties
 
       # Built here rather than by Xcode's build phase (SKIP_KOTLIN_BUILD below), so the heap and the
-      # release cache can be set for this runner.
+      # release cache can be set for this runner. Using --no-daemon and --max-workers=1 prevents a
+      # second JVM daemon from consuming RAM while clang/LLVM links ComposeApp.framework on 7 GB runners.
       - name: Build Kotlin framework (Release)
         run: >-
           python3 scripts/build-ios-framework.py :iosFramework:linkReleaseFrameworkIosArm64
           -Pkotlin.native.binary.enableReleaseBinaryCache=true
-          "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
-          --max-workers=2
+          -Pkotlin.compiler.execution.strategy=in-process
+          "-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseG1GC"
+          -Dorg.gradle.parallel=false
+          --no-daemon
+          --max-workers=1
 
       - name: Archive app (unsigned)
         run: |
