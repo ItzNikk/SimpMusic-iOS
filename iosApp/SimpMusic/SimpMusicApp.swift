@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         GoogleCastBridge.setUp()
         IosAppHooksKt.iosSetMetricsBridge(bridge: SentryMetricsBridge())
         IosAppHooksKt.iosSetWebViewLinkBridge(bridge: InAppWebViewLinkBridge())
+        if #available(iOS 26.0, *) {
+            NativeChromeBridgeImpl.register()
+        }
         return true
     }
 
@@ -120,8 +123,13 @@ struct SimpMusicApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ComposeRoot().ignoresSafeArea()
-                .onOpenURL { IosDeepLinksKt.handleIosUrl(url: $0.absoluteString) }
+            ZStack(alignment: .bottom) {
+                ComposeRoot().ignoresSafeArea()
+                if #available(iOS 26.0, *) {
+                    NativeLiquidGlassOverlay(model: NativeChromeModel.shared)
+                }
+            }
+            .onOpenURL { IosDeepLinksKt.handleIosUrl(url: $0.absoluteString) }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active { IosAppHooksKt.iosAppDidBecomeActive() }
