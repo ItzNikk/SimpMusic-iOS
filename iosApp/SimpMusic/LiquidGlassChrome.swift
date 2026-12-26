@@ -120,11 +120,9 @@ final class NativeChromeModel: ObservableObject {
 /// Bridges Kotlin state updates to `NativeChromeModel` on the main actor.
 /// Marked `nonisolated` so Swift 6 accepts calls from any Kotlin thread safely.
 nonisolated final class NativeChromeBridgeImpl: NSObject, NativeChromeBridge {
-    static let shared = NativeChromeBridgeImpl()
-
     @MainActor
     static func register() {
-        IosAppHooksKt.iosSetNativeChromeBridge(bridge: shared)
+        IosAppHooksKt.iosSetNativeChromeBridge(bridge: NativeChromeBridgeImpl())
     }
 
     func updateState(
@@ -209,7 +207,7 @@ struct NativeLiquidGlassOverlay: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(.regular.interactive(), in: Circle())
             .glassEffectID("collapsed-tab", in: glassNamespace)
             .accessibilityLabel("Expand navigation bar")
 
@@ -255,7 +253,7 @@ struct NativeLiquidGlassOverlay: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .frame(height: 64)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .glassEffectID("tab-bar", in: glassNamespace)
     }
 
@@ -271,7 +269,7 @@ struct NativeLiquidGlassOverlay: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.interactive(), in: Circle())
         .glassEffectID("search-fab", in: glassNamespace)
         .accessibilityLabel("Search")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -325,7 +323,7 @@ struct NativeLiquidGlassOverlay: View {
             GeometryReader { proxy in
                 Rectangle()
                     .fill(Color.primary.opacity(0.45))
-                    .frame(width: max(0, proxy.size.width * model.progress), height: 2)
+                    .frame(width: max(0, proxy.size.width * CGFloat(model.progress)), height: 2)
             }
             .frame(height: 2)
             .padding(.horizontal, 18)
@@ -356,7 +354,7 @@ struct NativeLiquidGlassOverlay: View {
                     }
                 }
         )
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .glassEffectID("mini-player", in: glassNamespace)
     }
 
