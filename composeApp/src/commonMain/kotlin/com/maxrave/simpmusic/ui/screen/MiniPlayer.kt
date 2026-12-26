@@ -320,7 +320,7 @@ fun MiniPlayer(
                 ),
             modifier =
                 modifier
-                    .preferredFrameRate(MINI_PLAYER_FRAME_RATE)
+                    .preferredFrameRate(if (getPlatform() == Platform.iOS) 60f else MINI_PLAYER_FRAME_RATE)
                     .then(
                         if (isLiquidGlassEnabled == DataStoreManager.TRUE) {
                             Modifier.liquidGlass(backdrop, layer, luminance, RoundedCornerShape(16.dp))

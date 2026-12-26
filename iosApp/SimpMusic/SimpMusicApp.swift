@@ -126,7 +126,8 @@ struct SimpMusicApp: App {
             ZStack(alignment: .bottom) {
                 ComposeRoot().ignoresSafeArea()
                 if #available(iOS 26.0, *) {
-                    NativeLiquidGlassOverlay(model: NativeChromeModel.shared)
+                    NativeLiquidGlassOverlay(model: NativeChromeModel.shared, progressModel: MiniProgressModel.shared)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
                 }
             }
             .onOpenURL { IosDeepLinksKt.handleIosUrl(url: $0.absoluteString) }

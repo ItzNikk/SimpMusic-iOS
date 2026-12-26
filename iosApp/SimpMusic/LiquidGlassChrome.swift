@@ -21,6 +21,7 @@ import Combine
 import ComposeApp
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Fixed tab IDs matching `NativeChromeTabId` in `IosNativeChrome.kt`.
 nonisolated enum NativeChromeTab: Int32, CaseIterable, Identifiable {
@@ -55,6 +56,32 @@ nonisolated enum NativeChromeTab: Int32, CaseIterable, Identifiable {
     }
 }
 
+/// Isolated progress observable so audio progress ticks only transform the 2pt progress bar
+/// on the GPU without invalidating the tab bar, Search FAB, or GlassEffectContainer.
+final class MiniProgressModel: ObservableObject {
+    static let shared = MiniProgressModel()
+    @Published var progress: Double = 0
+}
+
+/// Lightweight in-memory artwork cache so mini-player thumbnails appear instantly with zero
+/// re-downloads or flicker during bar collapse/expand transitions.
+private final class ArtworkMemoryCache: @unchecked Sendable {
+    static let shared = ArtworkMemoryCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 40
+    }
+
+    func image(for url: String) -> UIImage? {
+        cache.object(forKey: url as NSString)
+    }
+
+    func set(_ image: UIImage, for url: String) {
+        cache.setObject(image, forKey: url as NSString)
+    }
+}
+
 /// Lightweight MainActor observable state driving the native iOS 26+ Liquid Glass chrome.
 /// Using `ObservableObject` keeps the model cleanly usable from iOS 16+ while the view
 /// itself is gated behind `@available(iOS 26.0, *)`.
@@ -70,7 +97,6 @@ final class NativeChromeModel: ObservableObject {
     @Published var artist: String = ""
     @Published var artworkUrl: String = ""
     @Published var isPlaying: Bool = false
-    @Published var progress: Double = 0
     @Published var isDarkTheme: Bool = true
 
     var barTabs: [NativeChromeTab] {
@@ -96,14 +122,14 @@ final class NativeChromeModel: ObservableObject {
         let nextTab = NativeChromeTab(rawValue: selectedTabId) ?? .home
 
         if self.isVisible != isVisible || self.isExpanded != isExpanded || self.showMiniPlayer != showMiniPlayer {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                 self.isVisible = isVisible
                 self.isExpanded = isExpanded
                 self.showMiniPlayer = showMiniPlayer
             }
         }
         if self.selectedTab != nextTab {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                 self.selectedTab = nextTab
             }
         }
@@ -112,8 +138,11 @@ final class NativeChromeModel: ObservableObject {
         if self.artist != artist { self.artist = artist }
         if self.artworkUrl != artworkUrl { self.artworkUrl = artworkUrl }
         if self.isPlaying != isPlaying { self.isPlaying = isPlaying }
-        if abs(self.progress - clampedProgress) > 0.002 { self.progress = clampedProgress }
         if self.isDarkTheme != isDarkTheme { self.isDarkTheme = isDarkTheme }
+
+        if abs(MiniProgressModel.shared.progress - clampedProgress) > 0.004 {
+            MiniProgressModel.shared.progress = clampedProgress
+        }
     }
 }
 
@@ -138,52 +167,54 @@ nonisolated final class NativeChromeBridgeImpl: NSObject, NativeChromeBridge {
         progress: Double,
         isDarkTheme: Bool
     ) {
-        Task { @MainActor in
-            NativeChromeModel.shared.apply(
-                isVisible: isVisible,
-                isExpanded: isExpanded,
-                selectedTabId: selectedTabId,
-                availableTabsMask: availableTabsMask,
-                showMiniPlayer: showMiniPlayer,
-                title: title,
-                artist: artist,
-                artworkUrl: artworkUrl,
-                isPlaying: isPlaying,
-                progress: progress,
-                isDarkTheme: isDarkTheme
-            )
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NativeChromeModel.shared.apply(
+                    isVisible: isVisible,
+                    isExpanded: isExpanded,
+                    selectedTabId: selectedTabId,
+                    availableTabsMask: availableTabsMask,
+                    showMiniPlayer: showMiniPlayer,
+                    title: title,
+                    artist: artist,
+                    artworkUrl: artworkUrl,
+                    isPlaying: isPlaying,
+                    progress: progress,
+                    isDarkTheme: isDarkTheme
+                )
+            }
         }
     }
 }
 
 /// Real Apple iOS 26+ Liquid Glass host shell floating over the Compose canvas.
-/// Renders zero Compose blur/backdrop sampling overhead on the tab bar & mini-player.
+/// All optical refraction, specular edges, morphing, and haptics run natively in Core Animation / Metal.
 @available(iOS 26.0, *)
 struct NativeLiquidGlassOverlay: View {
     @ObservedObject var model: NativeChromeModel
+    @ObservedObject var progressModel: MiniProgressModel
     @Namespace private var glassNamespace
-    @State private var miniDragOffset: CGFloat = 0
+    @State private var miniDragOffset: CGSize = .zero
 
     var body: some View {
         if model.isVisible {
-            GlassEffectContainer(spacing: 12) {
+            GlassEffectContainer(spacing: 10) {
                 VStack(spacing: 10) {
                     if model.isExpanded {
                         if model.showMiniPlayer {
                             miniPlayerCapsule
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         expandedToolbarRow
-                            .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
                     } else {
                         collapsedToolbarRow
-                            .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.bottom, 2)
             }
             .environment(\.colorScheme, model.isDarkTheme ? .dark : .light)
+            .sensoryFeedback(.selection, trigger: model.selectedTab)
+            .sensoryFeedback(.impact(weight: .light), trigger: model.isPlaying)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .allowsHitTesting(true)
         }
@@ -203,12 +234,14 @@ struct NativeLiquidGlassOverlay: View {
             } label: {
                 Image(systemName: model.selectedTab.systemImage)
                     .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.primary)
                     .frame(width: 56, height: 56)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: Circle())
-            .glassEffectID("collapsed-tab", in: glassNamespace)
+            .glassEffectID("tab-morph", in: glassNamespace)
+            .glassEffectTransition(.matchedGeometry)
             .accessibilityLabel("Expand navigation bar")
 
             if model.showMiniPlayer {
@@ -233,13 +266,13 @@ struct NativeLiquidGlassOverlay: View {
                             .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.8))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.62))
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background {
                         if isSelected {
                             Capsule()
-                                .fill(Color.primary.opacity(model.isDarkTheme ? 0.14 : 0.08))
+                                .fill(Color.primary.opacity(model.isDarkTheme ? 0.16 : 0.10))
                                 .matchedGeometryEffect(id: "active-tab-pill", in: glassNamespace)
                         }
                     }
@@ -254,7 +287,8 @@ struct NativeLiquidGlassOverlay: View {
         .padding(.vertical, 6)
         .frame(height: 64)
         .glassEffect(.regular.interactive(), in: Capsule())
-        .glassEffectID("tab-bar", in: glassNamespace)
+        .glassEffectID("tab-morph", in: glassNamespace)
+        .glassEffectTransition(.matchedGeometry)
     }
 
     private var searchCircleButton: some View {
@@ -264,20 +298,21 @@ struct NativeLiquidGlassOverlay: View {
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 20, weight: isSelected ? .bold : .semibold))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.85))
                 .frame(width: 56, height: 56)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: Circle())
         .glassEffectID("search-fab", in: glassNamespace)
+        .glassEffectTransition(.materialize)
         .accessibilityLabel("Search")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var miniPlayerCapsule: some View {
         HStack(spacing: 10) {
-            artworkView
+            CachedArtworkView(urlString: model.artworkUrl)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.title.isEmpty ? "Not Playing" : model.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -316,76 +351,100 @@ struct NativeLiquidGlassOverlay: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Next track")
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 8)
+        .padding(.horizontal, 8)
         .frame(height: 56)
         .overlay(alignment: .bottom) {
-            GeometryReader { proxy in
-                Rectangle()
-                    .fill(Color.primary.opacity(0.45))
-                    .frame(width: max(0, proxy.size.width * CGFloat(model.progress)), height: 2)
-            }
-            .frame(height: 2)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 1)
-            .allowsHitTesting(false)
+            MiniProgressBar(progressModel: progressModel)
         }
         .contentShape(Capsule())
         .onTapGesture {
             IosAppHooksKt.iosNativeOpenNowPlaying()
         }
-        .offset(x: miniDragOffset * 0.25)
+        .offset(x: miniDragOffset.width * 0.25, y: max(0, miniDragOffset.height * 0.35))
         .gesture(
             DragGesture(minimumDistance: 16)
                 .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        miniDragOffset = value.translation.width
-                    }
+                    miniDragOffset = value.translation
                 }
                 .onEnded { value in
                     let dx = value.translation.width
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                        miniDragOffset = 0
+                    let dy = value.translation.height
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        miniDragOffset = .zero
                     }
-                    if dx > 72 {
+                    if dy > 64 && abs(dy) > abs(dx) {
+                        IosAppHooksKt.iosNativeStopPlayer()
+                    } else if dx > 72 && abs(dx) > abs(dy) {
                         IosAppHooksKt.iosNativePreviousTrack()
-                    } else if dx < -72 {
+                    } else if dx < -72 && abs(dx) > abs(dy) {
                         IosAppHooksKt.iosNativeNextTrack()
                     }
                 }
         )
         .glassEffect(.regular.interactive(), in: Capsule())
         .glassEffectID("mini-player", in: glassNamespace)
+        .glassEffectTransition(.materialize)
     }
+}
 
-    @ViewBuilder
-    private var artworkView: some View {
-        if let url = URL(string: model.artworkUrl), !model.artworkUrl.isEmpty {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                default:
-                    artworkPlaceholder
+/// GPU-only progress line: only this leaf view updates on audio ticks.
+@available(iOS 26.0, *)
+private struct MiniProgressBar: View {
+    @ObservedObject var progressModel: MiniProgressModel
+
+    var body: some View {
+        Capsule()
+            .fill(Color.primary.opacity(0.45))
+            .frame(height: 2)
+            .scaleEffect(x: max(0.001, CGFloat(progressModel.progress)), y: 1, anchor: .leading)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 2)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Memory-cached thumbnail view avoiding repeat network fetches and flicker during glass transitions.
+private struct CachedArtworkView: View {
+    let urlString: String
+    @State private var uiImage: UIImage?
+
+    var body: some View {
+        Group {
+            if let uiImage {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.primary.opacity(0.12)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 40, height: 40)
-            .clipShape(Circle())
-        } else {
-            artworkPlaceholder
-                .frame(width: 40, height: 40)
-                .clipShape(Circle())
         }
-    }
-
-    private var artworkPlaceholder: some View {
-        ZStack {
-            Color.primary.opacity(0.12)
-            Image(systemName: "music.note")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.secondary)
+        .frame(width: 40, height: 40)
+        .clipShape(Circle())
+        .task(id: urlString) {
+            guard !urlString.isEmpty, let url = URL(string: urlString) else {
+                uiImage = nil
+                return
+            }
+            if let cached = ArtworkMemoryCache.shared.image(for: urlString) {
+                uiImage = cached
+                return
+            }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if let decoded = UIImage(data: data) {
+                    ArtworkMemoryCache.shared.set(decoded, for: urlString)
+                    if !Task.isCancelled {
+                        uiImage = decoded
+                    }
+                }
+            } catch {
+                // Keep placeholder quietly on transient network/cancellation errors.
+            }
         }
     }
 }

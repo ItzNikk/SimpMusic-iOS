@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,7 +73,7 @@ import com.maxrave.logger.Logger
 import com.maxrave.simpmusic.NativeChromeTabId
 import com.maxrave.simpmusic.expect.ui.PlatformBackdrop
 import com.maxrave.simpmusic.isNativeChromeActive
-import com.maxrave.simpmusic.nativeChromeBridge
+import com.maxrave.simpmusic.nativeChromeSuppressed
 import com.maxrave.simpmusic.onNativeExpandBar
 import com.maxrave.simpmusic.onNativeNextTrack
 import com.maxrave.simpmusic.onNativeOpenNowPlaying
@@ -82,6 +81,7 @@ import com.maxrave.simpmusic.onNativePreviousTrack
 import com.maxrave.simpmusic.onNativeStopPlayer
 import com.maxrave.simpmusic.onNativeTabSelected
 import com.maxrave.simpmusic.onNativeTogglePlayPause
+import com.maxrave.simpmusic.pushNativeChromeState
 import com.maxrave.simpmusic.ui.navigation.destination.home.AnalyticsDestination
 import com.maxrave.simpmusic.ui.navigation.destination.home.HomeDestination
 import com.maxrave.simpmusic.ui.navigation.destination.library.LibraryDestination
@@ -119,11 +119,8 @@ actual fun LiquidGlassAppBottomNavigationBar(
     liquidGlass: Boolean,
     reloadDestinationIfNeeded: (KClass<*>) -> Unit,
 ) {
-    val useNativeChrome = liquidGlass && isNativeChromeActive()
-    val layer = rememberGraphicsLayer()
-    val searchFabInteraction = rememberGlassInteraction()
-    // Only Compose's simulated glass reads what is behind it; native SwiftUI Liquid Glass skips this pass entirely.
-    val luminance = rememberGlassLuminance(layer, enabled = liquidGlass && !useNativeChrome)
+    // On iOS 26+, always render the real Apple SwiftUI Liquid Glass host chrome (default ON).
+    val useNativeChrome = isNativeChromeActive()
 
     val nowPlayingData by viewModel.nowPlayingState.collectAsStateWithLifecycle()
     // MiniPlayer visibility: derived, never stored.
@@ -265,15 +262,10 @@ actual fun LiquidGlassAppBottomNavigationBar(
 
     if (useNativeChrome) {
         val controllerState by viewModel.controllerState.collectAsStateWithLifecycle()
-        val timeline by viewModel.timeline.collectAsStateWithLifecycle()
         val isDarkTheme = LocalIsDarkTheme.current
+        val isSuppressed = nativeChromeSuppressed
         val song = nowPlayingData?.songEntity
-        val progress =
-            if (timeline.total > 0L && timeline.current >= 0L) {
-                (timeline.current.toDouble() / timeline.total.toDouble()).coerceIn(0.0, 1.0)
-            } else {
-                0.0
-            }
+        val latestProgress = remember { DoubleArray(1) }
         val selectedTabId =
             when (selectedIndex) {
                 BottomNavScreen.Home.ordinal -> NativeChromeTabId.HOME
@@ -312,7 +304,22 @@ actual fun LiquidGlassAppBottomNavigationBar(
             viewModel.isServiceRunning = false
         }
 
-        val currentIsDark by rememberUpdatedState(isDarkTheme)
+        val title = song?.title.orEmpty()
+        val artist = song?.artistName?.connectArtists().orEmpty()
+        val artworkUrl = song?.thumbnails.orEmpty()
+        val isPlaying = controllerState.isPlaying
+
+        val latestVisible by rememberUpdatedState(!isSuppressed)
+        val latestExpanded by rememberUpdatedState(isExpanded)
+        val latestSelectedTabId by rememberUpdatedState(selectedTabId)
+        val latestTabsMask by rememberUpdatedState(availableTabsMask)
+        val latestShowMini by rememberUpdatedState(isShowMiniPlayer)
+        val latestTitle by rememberUpdatedState(title)
+        val latestArtist by rememberUpdatedState(artist)
+        val latestArtwork by rememberUpdatedState(artworkUrl)
+        val latestIsPlaying by rememberUpdatedState(isPlaying)
+        val latestIsDark by rememberUpdatedState(isDarkTheme)
+
         DisposableEffect(Unit) {
             onNativeTabSelected = { currentSelectTab(it) }
             onNativeOpenNowPlaying = { currentOpenNowPlaying() }
@@ -329,7 +336,7 @@ actual fun LiquidGlassAppBottomNavigationBar(
                 onNativePreviousTrack = null
                 onNativeExpandBar = null
                 onNativeStopPlayer = null
-                nativeChromeBridge?.updateState(
+                pushNativeChromeState(
                     isVisible = false,
                     isExpanded = true,
                     selectedTabId = NativeChromeTabId.HOME,
@@ -340,17 +347,39 @@ actual fun LiquidGlassAppBottomNavigationBar(
                     artworkUrl = "",
                     isPlaying = false,
                     progress = 0.0,
-                    isDarkTheme = currentIsDark,
+                    isDarkTheme = latestIsDark,
                 )
             }
         }
 
-        val title = song?.title.orEmpty()
-        val artist = song?.artistName?.connectArtists().orEmpty()
-        val artworkUrl = song?.thumbnails.orEmpty()
-        val isPlaying = controllerState.isPlaying
+        // Collect progress ticks without recomposing the navigation bar composable.
+        LaunchedEffect(Unit) {
+            viewModel.timeline.collect { timeline ->
+                val p =
+                    if (timeline.total > 0L && timeline.current >= 0L) {
+                        (timeline.current.toDouble() / timeline.total.toDouble()).coerceIn(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                latestProgress[0] = p
+                pushNativeChromeState(
+                    isVisible = latestVisible,
+                    isExpanded = latestExpanded,
+                    selectedTabId = latestSelectedTabId,
+                    availableTabsMask = latestTabsMask,
+                    showMiniPlayer = latestShowMini,
+                    title = latestTitle,
+                    artist = latestArtist,
+                    artworkUrl = latestArtwork,
+                    isPlaying = latestIsPlaying,
+                    progress = p,
+                    isDarkTheme = latestIsDark,
+                )
+            }
+        }
 
         LaunchedEffect(
+            isSuppressed,
             isExpanded,
             selectedTabId,
             availableTabsMask,
@@ -359,11 +388,10 @@ actual fun LiquidGlassAppBottomNavigationBar(
             artist,
             artworkUrl,
             isPlaying,
-            progress,
             isDarkTheme,
         ) {
-            nativeChromeBridge?.updateState(
-                isVisible = true,
+            pushNativeChromeState(
+                isVisible = !isSuppressed,
                 isExpanded = isExpanded,
                 selectedTabId = selectedTabId,
                 availableTabsMask = availableTabsMask,
@@ -372,21 +400,26 @@ actual fun LiquidGlassAppBottomNavigationBar(
                 artist = artist,
                 artworkUrl = artworkUrl,
                 isPlaying = isPlaying,
-                progress = progress,
+                progress = latestProgress[0],
                 isDarkTheme = isDarkTheme,
             )
         }
 
-        // Reserve only the native bar's footprint for Scaffold innerPadding; no Compose glass layers drawn.
+        // Reserve the native SwiftUI Liquid Glass bar footprint so scrolled content clears it cleanly.
         val reservedHeight =
             if (isShowMiniPlayer) {
-                BarHeight + miniPlayerGap + 56.dp + bottomGap
+                BarHeight + 10.dp + 56.dp + homeIndicatorInset
             } else {
-                BarHeight + bottomGap
+                BarHeight + homeIndicatorInset
             }
         Spacer(modifier = Modifier.fillMaxWidth().height(reservedHeight))
         return
     }
+
+    val layer = rememberGraphicsLayer()
+    val searchFabInteraction = rememberGlassInteraction()
+    // Only Compose's simulated glass (iOS 16-25 fallback) reads what is behind it.
+    val luminance = rememberGlassLuminance(layer, enabled = liquidGlass)
     BoxWithConstraints(
         modifier =
             Modifier

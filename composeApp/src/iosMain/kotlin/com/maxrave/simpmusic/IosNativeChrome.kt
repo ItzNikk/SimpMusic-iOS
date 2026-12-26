@@ -19,7 +19,11 @@
 
 package com.maxrave.simpmusic
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.experimental.ExperimentalObjCName
+import kotlin.math.abs
 import kotlin.native.ObjCName
 
 /**
@@ -67,6 +71,7 @@ interface NativeChromeBridge {
 }
 
 internal var nativeChromeBridge: NativeChromeBridge? = null
+internal var nativeChromeSuppressed by mutableStateOf(false)
 internal var onNativeTabSelected: ((Int) -> Unit)? = null
 internal var onNativeOpenNowPlaying: (() -> Unit)? = null
 internal var onNativeTogglePlayPause: (() -> Unit)? = null
@@ -74,6 +79,105 @@ internal var onNativeNextTrack: (() -> Unit)? = null
 internal var onNativePreviousTrack: (() -> Unit)? = null
 internal var onNativeExpandBar: (() -> Unit)? = null
 internal var onNativeStopPlayer: (() -> Unit)? = null
+
+private data class NativeChromeSnapshot(
+    val isVisible: Boolean,
+    val isExpanded: Boolean,
+    val selectedTabId: Int,
+    val availableTabsMask: Int,
+    val showMiniPlayer: Boolean,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String,
+    val isPlaying: Boolean,
+    val progress: Double,
+    val isDarkTheme: Boolean,
+)
+
+private var lastNativeChromeSnapshot: NativeChromeSnapshot? = null
+
+internal fun pushNativeChromeState(
+    isVisible: Boolean,
+    isExpanded: Boolean,
+    selectedTabId: Int,
+    availableTabsMask: Int,
+    showMiniPlayer: Boolean,
+    title: String,
+    artist: String,
+    artworkUrl: String,
+    isPlaying: Boolean,
+    progress: Double,
+    isDarkTheme: Boolean,
+) {
+    val bridge = nativeChromeBridge ?: return
+    val clampedProgress = progress.coerceIn(0.0, 1.0)
+    val prev = lastNativeChromeSnapshot
+    if (prev != null &&
+        prev.isVisible == isVisible &&
+        prev.isExpanded == isExpanded &&
+        prev.selectedTabId == selectedTabId &&
+        prev.availableTabsMask == availableTabsMask &&
+        prev.showMiniPlayer == showMiniPlayer &&
+        prev.title == title &&
+        prev.artist == artist &&
+        prev.artworkUrl == artworkUrl &&
+        prev.isPlaying == isPlaying &&
+        prev.isDarkTheme == isDarkTheme &&
+        abs(prev.progress - clampedProgress) < 0.004
+    ) {
+        return
+    }
+    lastNativeChromeSnapshot =
+        NativeChromeSnapshot(
+            isVisible = isVisible,
+            isExpanded = isExpanded,
+            selectedTabId = selectedTabId,
+            availableTabsMask = availableTabsMask,
+            showMiniPlayer = showMiniPlayer,
+            title = title,
+            artist = artist,
+            artworkUrl = artworkUrl,
+            isPlaying = isPlaying,
+            progress = clampedProgress,
+            isDarkTheme = isDarkTheme,
+        )
+    bridge.updateState(
+        isVisible = isVisible,
+        isExpanded = isExpanded,
+        selectedTabId = selectedTabId,
+        availableTabsMask = availableTabsMask,
+        showMiniPlayer = showMiniPlayer,
+        title = title,
+        artist = artist,
+        artworkUrl = artworkUrl,
+        isPlaying = isPlaying,
+        progress = clampedProgress,
+        isDarkTheme = isDarkTheme,
+    )
+}
+
+internal fun setNativeChromeSuppressed(suppressed: Boolean) {
+    if (nativeChromeSuppressed == suppressed) return
+    nativeChromeSuppressed = suppressed
+    if (suppressed) {
+        val prev = lastNativeChromeSnapshot
+        if (prev != null && prev.isVisible) {
+            pushNativeChromeState(
+                isVisible = false,
+                isExpanded = prev.isExpanded,
+                selectedTabId = prev.selectedTabId,
+                availableTabsMask = prev.availableTabsMask,
+                showMiniPlayer = prev.showMiniPlayer,
+                title = prev.title,
+                artist = prev.artist,
+                artworkUrl = prev.artworkUrl,
+                isPlaying = prev.isPlaying,
+                progress = prev.progress,
+                isDarkTheme = prev.isDarkTheme,
+            )
+        }
+    }
+}
 
 /** True when Swift has registered the native iOS 26+ Liquid Glass host chrome. */
 fun isNativeChromeActive(): Boolean = nativeChromeBridge != null
