@@ -23,7 +23,7 @@ import Foundation
 import SwiftUI
 
 /// Fixed tab IDs matching `NativeChromeTabId` in `IosNativeChrome.kt`.
-enum NativeChromeTab: Int32, CaseIterable, Identifiable {
+nonisolated enum NativeChromeTab: Int32, CaseIterable, Identifiable {
     case home = 0
     case mixForYou = 1
     case analytics = 2
