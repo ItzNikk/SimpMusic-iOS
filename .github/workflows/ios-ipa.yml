@@ -49,6 +49,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: ios-ipa-${{ github.ref }}
@@ -90,7 +91,7 @@ jobs:
       - name: Restore built Kotlin framework
         id: fw-cache
         if: inputs.rebuild_kotlin != true
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             iosFramework/build/bin/iosArm64/releaseFramework/ComposeApp.framework
@@ -99,7 +100,7 @@ jobs:
 
       - name: Set up JDK 21
         if: steps.fw-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: 21
           distribution: "microsoft"
@@ -110,7 +111,7 @@ jobs:
       - name: Restore Kotlin/Native cache
         id: konan-cache
         if: steps.fw-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.kotlin }}-${{ steps.versions.outputs.xcode }}-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts') }}
@@ -167,19 +168,34 @@ jobs:
       # Save both caches immediately after Kotlin succeeds (even if Xcode archive fails later).
       - name: Save Kotlin/Native cache
         if: steps.fw-cache.outputs.cache-hit != 'true' && steps.konan-cache.outputs.cache-hit != 'true' && steps.kotlin-build.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ~/.konan
           key: ${{ steps.konan-cache.outputs.cache-primary-key }}
 
       - name: Save built Kotlin framework
         if: steps.fw-cache.outputs.cache-hit != 'true' && steps.kotlin-build.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             iosFramework/build/bin/iosArm64/releaseFramework/ComposeApp.framework
             composeApp/build/generated/compose/resourceGenerator/preparedResources/commonMain/composeResources
           key: ios-fw-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.kotlin }}-${{ steps.versions.outputs.xcode }}-${{ steps.versions.outputs.core }}-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts', 'composeApp/src/**', 'iosFramework/src/**', 'scripts/build-ios-framework.py') }}
+
+      - name: Verify ComposeApp.framework
+        run: |
+          set -euo pipefail
+          fw="iosFramework/build/bin/iosArm64/releaseFramework/ComposeApp.framework"
+          if [ ! -d "$fw" ]; then
+            echo "::error::Missing $fw — found frameworks:"
+            find iosFramework/build -maxdepth 6 -name '*.framework' -o -name 'ComposeApp' 2>/dev/null | head -n 20 || true
+            exit 1
+          fi
+          echo "::notice::ComposeApp.framework contents: $(ls -1 "$fw" | tr '\n' ' ')"
+          echo "::notice::ComposeApp arch: $(lipo -info "$fw/ComposeApp" 2>&1 || true)"
+          test -f "$fw/Modules/module.modulemap" || { echo "::error::Missing $fw/Modules/module.modulemap"; exit 1; }
+          test -f "$fw/Headers/ComposeApp.h" || { echo "::error::Missing $fw/Headers/ComposeApp.h"; exit 1; }
+          du -sh "$fw"
 
       - name: Archive app (unsigned)
         run: |
@@ -195,14 +211,16 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            KOTLIN_TARGET=iosArm64 \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             SKIP_KOTLIN_BUILD=YES 2>&1 | tee build/ios/archive.log; then
             {
               echo "### xcodebuild archive failed"
               echo '```'
-              grep -E "error:|BUILD FAILED|fatal error:|Undefined symbols|ld: " build/ios/archive.log | tail -n 80 || tail -n 80 build/ios/archive.log
+              grep -E "error:|BUILD FAILED|fatal error:|Undefined symbols|ld: |No such module|cannot find" build/ios/archive.log | tail -n 80 || tail -n 80 build/ios/archive.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            grep -E "error:|fatal error:" build/ios/archive.log | head -n 10 | while IFS= read -r line; do
+            grep -E "error:|fatal error:|No such module" build/ios/archive.log | head -n 20 | while IFS= read -r line; do
               echo "::error::$line"
             done || true
             exit 65
