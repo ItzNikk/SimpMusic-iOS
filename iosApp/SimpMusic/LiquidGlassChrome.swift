@@ -188,7 +188,7 @@ nonisolated final class NativeChromeBridgeImpl: NSObject, NativeChromeBridge {
 }
 
 /// Real Apple iOS 26+ Liquid Glass host shell floating over the Compose canvas.
-/// All optical refraction, specular edges, morphing, and haptics run natively in Core Animation / Metal.
+/// All optical refraction, specular edges, morphing, lens scrubbing, and haptics run natively in Core Animation / Metal.
 @available(iOS 26.0, *)
 struct NativeLiquidGlassOverlay: View {
     @ObservedObject var model: NativeChromeModel
@@ -213,7 +213,6 @@ struct NativeLiquidGlassOverlay: View {
                 .padding(.bottom, 2)
             }
             .environment(\.colorScheme, model.isDarkTheme ? .dark : .light)
-            .sensoryFeedback(.selection, trigger: model.selectedTab)
             .sensoryFeedback(.impact(weight: .light), trigger: model.isPlaying)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .allowsHitTesting(true)
@@ -222,7 +221,15 @@ struct NativeLiquidGlassOverlay: View {
 
     private var expandedToolbarRow: some View {
         HStack(spacing: 12) {
-            tabBarCapsule
+            InteractiveGlassTabBar(
+                tabs: model.barTabs,
+                selectedTab: model.selectedTab,
+                isDarkTheme: model.isDarkTheme,
+                glassNamespace: glassNamespace,
+                onSelectTab: { tab in
+                    IosAppHooksKt.iosNativeSelectTab(tabId: tab.rawValue)
+                }
+            )
             searchCircleButton
         }
     }
@@ -252,47 +259,11 @@ struct NativeLiquidGlassOverlay: View {
         }
     }
 
-    private var tabBarCapsule: some View {
-        HStack(spacing: 2) {
-            ForEach(model.barTabs) { tab in
-                let isSelected = model.selectedTab == tab
-                Button {
-                    IosAppHooksKt.iosNativeSelectTab(tabId: tab.rawValue)
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.62))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.primary.opacity(model.isDarkTheme ? 0.16 : 0.10))
-                                .matchedGeometryEffect(id: "active-tab-pill", in: glassNamespace)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
-        .frame(height: 64)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .glassEffectID("tab-morph", in: glassNamespace)
-        .glassEffectTransition(.matchedGeometry)
-    }
-
     private var searchCircleButton: some View {
         let isSelected = model.selectedTab == .search
+        let searchGlass: Glass = isSelected
+            ? .regular.tint(Color.primary.opacity(model.isDarkTheme ? 0.22 : 0.14)).interactive()
+            : .regular.interactive()
         return Button {
             IosAppHooksKt.iosNativeSelectTab(tabId: NativeChromeTab.search.rawValue)
         } label: {
@@ -303,7 +274,7 @@ struct NativeLiquidGlassOverlay: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
+        .glassEffect(searchGlass, in: Circle())
         .glassEffectID("search-fab", in: glassNamespace)
         .glassEffectTransition(.materialize)
         .accessibilityLabel("Search")
@@ -311,44 +282,53 @@ struct NativeLiquidGlassOverlay: View {
     }
 
     private var miniPlayerCapsule: some View {
-        HStack(spacing: 10) {
-            CachedArtworkView(urlString: model.artworkUrl)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.title.isEmpty ? "Not Playing" : model.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if !model.artist.isEmpty {
-                    Text(model.artist)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(.secondary)
+        let controlGlass: Glass = .clear.interactive()
+        return HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                CachedArtworkView(urlString: model.artworkUrl, isDarkTheme: model.isDarkTheme)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.title.isEmpty ? "Not Playing" : model.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if !model.artist.isEmpty {
+                        Text(model.artist)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                IosAppHooksKt.iosNativeOpenNowPlaying()
+            }
 
             Button {
                 IosAppHooksKt.iosNativeTogglePlayPause()
             } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
-
-            Button {
-                IosAppHooksKt.iosNativeNextTrack()
-            } label: {
-                Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .glassEffect(controlGlass, in: Circle())
+            .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+
+            Button {
+                IosAppHooksKt.iosNativeNextTrack()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(controlGlass, in: Circle())
             .accessibilityLabel("Next track")
         }
         .padding(.horizontal, 8)
@@ -356,12 +336,8 @@ struct NativeLiquidGlassOverlay: View {
         .overlay(alignment: .bottom) {
             MiniProgressBar(progressModel: progressModel)
         }
-        .contentShape(Capsule())
-        .onTapGesture {
-            IosAppHooksKt.iosNativeOpenNowPlaying()
-        }
         .offset(x: miniDragOffset.width * 0.25, y: max(0, miniDragOffset.height * 0.35))
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 16)
                 .onChanged { value in
                     miniDragOffset = value.translation
@@ -387,6 +363,148 @@ struct NativeLiquidGlassOverlay: View {
     }
 }
 
+/// Interactive Apple iOS 26 Liquid Glass tab bar with continuous press-and-scrub lens switching,
+/// velocity stretch, press magnification bulge, and per-tab haptic detent ticks.
+@available(iOS 26.0, *)
+private struct InteractiveGlassTabBar: View {
+    let tabs: [NativeChromeTab]
+    let selectedTab: NativeChromeTab
+    let isDarkTheme: Bool
+    let glassNamespace: Namespace.ID
+    let onSelectTab: (NativeChromeTab) -> Void
+
+    @State private var isDragging: Bool = false
+    @State private var dragProgress: CGFloat = 0
+    @State private var dragVelocityX: CGFloat = 0
+    @State private var hoveredIndex: Int? = nil
+    @State private var optimisticIndex: Int? = nil
+    @State private var hapticTick: Int = 0
+
+    private let barHeight: CGFloat = 64
+    private let insetH: CGFloat = 6
+    private let lensHeight: CGFloat = 52
+
+    private var modelSelectedIndex: Int? {
+        tabs.firstIndex(of: selectedTab)
+    }
+
+    private var activeLensIndex: Int? {
+        if isDragging, let hoveredIndex {
+            return hoveredIndex
+        }
+        return optimisticIndex ?? modelSelectedIndex
+    }
+
+    var body: some View {
+        let count = max(1, tabs.count)
+        let lensTint: Color = isDarkTheme ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
+
+        GeometryReader { proxy in
+            let innerWidth = max(1, proxy.size.width - insetH * 2)
+            let tabWidth = innerWidth / CGFloat(count)
+            let maxIndex = CGFloat(max(0, count - 1))
+            let targetIndex = CGFloat(activeLensIndex ?? 0)
+            let clampedPos = isDragging
+                ? max(0, min(maxIndex, dragProgress))
+                : max(0, min(maxIndex, targetIndex))
+            let stretch = isDragging
+                ? min(0.18, abs(dragVelocityX) / 2600)
+                : 0
+            let showLens = isDragging || activeLensIndex != nil
+
+            ZStack(alignment: .leading) {
+                // Sliding real Apple Liquid Glass selector lens (bulges and refracts during swipe/scrub).
+                if showLens {
+                    Capsule()
+                        .fill(Color.clear)
+                        .frame(width: tabWidth, height: lensHeight)
+                        .glassEffect(
+                            (isDragging ? Glass.clear.tint(lensTint).interactive() : Glass.regular.tint(lensTint).interactive()),
+                            in: Capsule()
+                        )
+                        .glassEffectID("tab-active-lens", in: glassNamespace)
+                        .scaleEffect(
+                            x: isDragging ? (1.07 + stretch) : 1.0,
+                            y: isDragging ? (1.22 - stretch * 0.35) : 1.0
+                        )
+                        .offset(x: insetH + clampedPos * tabWidth)
+                        .animation(.spring(response: isDragging ? 0.14 : 0.28, dampingFraction: 0.76), value: clampedPos)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isDragging)
+                        .allowsHitTesting(false)
+                }
+
+                // Crisp tab icons & labels above the lens.
+                HStack(spacing: 0) {
+                    ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
+                        let isSelected = activeLensIndex == idx
+                        VStack(spacing: 3) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: isSelected && isDragging ? 19 : 17, weight: isSelected ? .semibold : .regular))
+                            Text(tab.title)
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.62))
+                        .frame(width: tabWidth, height: lensHeight)
+                        .scaleEffect(isSelected && isDragging ? 1.08 : 1.0)
+                        .animation(.spring(response: 0.18, dampingFraction: 0.78), value: isSelected)
+                        .animation(.spring(response: 0.18, dampingFraction: 0.78), value: isDragging)
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(tab.title)
+                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+                    }
+                }
+                .padding(.horizontal, insetH)
+                .allowsHitTesting(false)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        let rawPos = (value.location.x - insetH) / tabWidth - 0.5
+                        let clamped = max(0, min(maxIndex, rawPos))
+                        let idx = max(0, min(tabs.count - 1, Int(round(clamped))))
+
+                        if !isDragging {
+                            isDragging = true
+                            optimisticIndex = nil
+                        }
+                        dragProgress = clamped
+                        dragVelocityX = value.velocity.width
+                        if hoveredIndex != idx {
+                            hoveredIndex = idx
+                            hapticTick += 1
+                        }
+                    }
+                    .onEnded { value in
+                        let rawPos = (value.location.x - insetH) / tabWidth - 0.5
+                        let clamped = max(0, min(maxIndex, rawPos))
+                        let idx = max(0, min(tabs.count - 1, Int(round(clamped))))
+                        let chosen = tabs[idx]
+
+                        dragVelocityX = 0
+                        hoveredIndex = nil
+                        optimisticIndex = idx
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                            isDragging = false
+                        }
+                        onSelectTab(chosen)
+                    }
+            )
+        }
+        .frame(height: barHeight)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffectID("tab-morph", in: glassNamespace)
+        .glassEffectTransition(.matchedGeometry)
+        .sensoryFeedback(.selection, trigger: hapticTick)
+        .onChange(of: selectedTab) { _, _ in
+            optimisticIndex = nil
+        }
+    }
+}
+
 /// GPU-only progress line: only this leaf view updates on audio ticks.
 @available(iOS 26.0, *)
 private struct MiniProgressBar: View {
@@ -406,6 +524,7 @@ private struct MiniProgressBar: View {
 /// Memory-cached thumbnail view avoiding repeat network fetches and flicker during glass transitions.
 private struct CachedArtworkView: View {
     let urlString: String
+    let isDarkTheme: Bool
     @State private var uiImage: UIImage?
 
     var body: some View {
@@ -425,6 +544,10 @@ private struct CachedArtworkView: View {
         }
         .frame(width: 40, height: 40)
         .clipShape(Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.white.opacity(isDarkTheme ? 0.18 : 0.35), lineWidth: 0.75)
+        }
         .task(id: urlString) {
             guard !urlString.isEmpty, let url = URL(string: urlString) else {
                 uiImage = nil

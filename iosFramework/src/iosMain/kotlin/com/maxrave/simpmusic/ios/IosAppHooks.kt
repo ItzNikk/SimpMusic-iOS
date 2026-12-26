@@ -57,6 +57,8 @@ fun iosNativeExpandBar() = com.maxrave.simpmusic.iosNativeExpandBar()
 
 fun iosNativeStopPlayer() = com.maxrave.simpmusic.iosNativeStopPlayer()
 
+fun iosNativeScrollToTop() = com.maxrave.simpmusic.iosNativeScrollToTop()
+
 /** What Swift's GoogleCast listeners report (CastBridge.swift); composeApp's own object is not exported. */
 object CastEvents {
     fun devicesChanged(

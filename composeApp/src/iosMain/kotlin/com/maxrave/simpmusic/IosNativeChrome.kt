@@ -22,6 +22,7 @@ package com.maxrave.simpmusic
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.maxrave.simpmusic.ui.component.ScrollToTopBus
 import kotlin.experimental.ExperimentalObjCName
 import kotlin.math.abs
 import kotlin.native.ObjCName
@@ -213,4 +214,8 @@ fun iosNativeExpandBar() {
 
 fun iosNativeStopPlayer() {
     onNativeStopPlayer?.invoke()
+}
+
+fun iosNativeScrollToTop() {
+    ScrollToTopBus.emit()
 }
