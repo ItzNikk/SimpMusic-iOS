@@ -29,6 +29,7 @@ on:
   push:
     branches:
       - 'dev'
+      - 'main'
     paths-ignore:
       - 'README.md'
       - 'fastlane/**'
@@ -47,7 +48,7 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 concurrency:
@@ -257,3 +258,16 @@ jobs:
           name: ios-ipa
           path: dist/${{ steps.ipa.outputs.name }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ steps.versions.outputs.app }}-ios-${GITHUB_SHA::7}"
+          ipa="dist/${{ steps.ipa.outputs.name }}"
+          gh release create "$tag" "$ipa" \
+            --title "SimpMusic iOS v${{ steps.versions.outputs.app }} (${GITHUB_SHA::7})" \
+            --notes "Unsigned iOS IPA built with native SwiftUI Liquid Glass shell (iOS 26+)." \
+            --latest
