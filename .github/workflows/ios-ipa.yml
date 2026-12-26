@@ -19,12 +19,11 @@ on:
         type: boolean
         default: false
       runner:
-        description: 'macOS runner pool (macos-26-intel has 14 GB RAM, Xcode 26, and avoids arm64 queue outages)'
+        description: 'ARM64 macOS runner pool (Kotlin 2.5.0 requires Apple Silicon host to build iosArm64)'
         required: false
         type: choice
-        default: macos-26-intel
+        default: macos-26
         options:
-          - macos-26-intel
           - macos-26
           - macos-15
   push:
@@ -58,7 +57,7 @@ concurrency:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -187,8 +186,8 @@ jobs:
           set -euo pipefail
           fw="iosFramework/build/bin/iosArm64/releaseFramework/ComposeApp.framework"
           if [ ! -d "$fw" ]; then
-            echo "::error::Missing $fw — found frameworks:"
-            find iosFramework/build -maxdepth 6 -name '*.framework' -o -name 'ComposeApp' 2>/dev/null | head -n 20 || true
+            found=$(find iosFramework/build -maxdepth 6 \( -name '*.framework' -o -name 'ComposeApp' \) 2>/dev/null | head -n 20 | tr '\n' ' ' || true)
+            echo "::error::Missing $fw — found: ${found:-none}"
             exit 1
           fi
           echo "::notice::ComposeApp.framework contents: $(ls -1 "$fw" | tr '\n' ' ')"
